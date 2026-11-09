@@ -1,0 +1,12 @@
+{
+  "edition": "nosql",
+  "expected_tests": {
+    "sprint1": 4,
+    "sprint2": 6,
+    "sprint3": 26,
+    "sprint4": 24
+  },
+  "baseline_passed": {
+    "sprint2": 1
+  }
+}

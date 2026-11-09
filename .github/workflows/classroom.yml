@@ -1,0 +1,146 @@
+name: Autograding Tests
+
+on:
+  push:
+  workflow_dispatch:
+  repository_dispatch:
+
+permissions:
+  checks: write
+  actions: read
+  contents: read
+
+jobs:
+  run-autograding-tests:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Install dependencies
+        run: uv sync --all-packages
+
+      - name: Run Sprint Tests & Generate Score Summary
+        run: |
+          python3 - << 'EOF'
+          import json, os, subprocess
+          import xml.etree.ElementTree as ET
+
+          # Nb de tests notés attendus par Sprint (généré par scripts/strip_solutions.py pour chaque édition).
+          # Absent (dépôt maître) -> on se base sur les tests effectivement collectés.
+          try:
+              with open(".github/grading.json", encoding="utf-8") as gf:
+                  _grading = json.load(gf)
+          except FileNotFoundError:
+              _grading = {}
+          EXPECTED = _grading.get("expected_tests", {})
+          BASELINE = _grading.get("baseline_passed", {})
+
+          sprints = [
+              ("Sprint 1 — Connexions DB", "sprint1", 25),
+              ("Sprint 2 — Seed Datasets", "sprint2", 50),
+              ("Sprint 3 — Repositories CRUD", "sprint3", 100),
+              ("Sprint 4 — Services Métier", "sprint4", 25),
+          ]
+
+          def junit_counts(path):
+              """(réussis, comptés) — les tests ignorés (ex. intégration sans BDD) ne comptent pas.
+              Les erreurs de collecte (ImportError, SyntaxError…) apparaissent comme testcase en erreur."""
+              try:
+                  root = ET.parse(path).getroot()
+              except Exception:
+                  return 0, 0
+              passed = counted = 0
+              for case in root.iter("testcase"):
+                  tags = {child.tag for child in case}
+                  if "skipped" in tags:
+                      continue
+                  counted += 1
+                  if not ({"failure", "error"} & tags):
+                      passed += 1
+              return passed, counted
+
+          results = []
+          total_earned = 0.0
+          total_max = 0
+
+          for label, marker, max_pts in sprints:
+              expected = int(EXPECTED.get(marker, 0))
+              baseline = int(BASELINE.get(marker, 0))
+              print(f"\n{'='*60}\n▶ {label} (pytest -m {marker})\n{'='*60}")
+              junit = f"junit-{marker}.xml"
+              proc = subprocess.run(
+                  ["uv", "run", "pytest", "-m", marker, "-v", "--tb=short",
+                   "--continue-on-collection-errors", f"--junitxml={junit}"],
+                  text=True,
+                  capture_output=True,
+              )
+              print(proc.stdout)
+              if proc.stderr:
+                  print(proc.stderr)
+
+              ok, counted = junit_counts(junit)
+              # Dénominateur = nb de tests attendu du template : supprimer/casser des tests ne fait pas monter le score
+              counted = max(counted, expected)
+              ok = min(ok, expected)
+              # Les tests déjà verts sur le template vierge (code fourni) ne rapportent pas de points
+              gradable = counted - baseline
+              earned = round(max_pts * max(ok - baseline, 0) / gradable, 1) if gradable > 0 else 0.0
+              total_earned += earned
+              total_max += max_pts
+              results.append({
+                  "sprint": marker,
+                  "label": label,
+                  "passed": counted > 0 and ok == counted,
+                  "tests_passed": ok,
+                  "tests_total": counted,
+                  "score": earned,
+                  "max_score": max_pts,
+              })
+
+          total_earned = round(total_earned, 1)
+          note_20 = round((total_earned / total_max) * 20, 1) if total_max else 0.0
+          report = {
+              "total_score": total_earned,
+              "max_score": total_max,
+              "note_sur_20": note_20,
+              "sprints": results,
+          }
+          with open("autograde-report.json", "w") as f:
+              json.dump(report, f, indent=2)
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              lines = [
+                  "## 📊 Résultat de l'Évaluation Automatique (SmartCity Explorer)",
+                  "",
+                  "| Sprint | Statut | Tests réussis | Score |",
+                  "| :--- | :---: | :---: | :---: |",
+              ]
+              for r in results:
+                  icon = "✅ Réussi" if r["passed"] else ("🟡 En cours" if r["tests_passed"] else "❌ À faire")
+                  lines.append(f"| **{r['label']}** | {icon} | {r['tests_passed']} / {r['tests_total']} | **{r['score']} / {r['max_score']}** |")
+              lines.append(f"| **TOTAL** | **{note_20} / 20** | | **{total_earned} / {total_max}** |")
+              lines += ["", "> Score au prorata des tests réussis par Sprint. Les tests d'intégration (nécessitant Docker) sont ignorés en CI."]
+              with open(summary_path, "a") as sf:
+                  sf.write("\n".join(lines) + "\n")
+
+          print(f"\n🎯 Score Total : {total_earned}/{total_max} ({note_20}/20)")
+          EOF
+
+      - name: Upload Autograde Report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: autograde-report
+          path: autograde-report.json
+          overwrite: true
