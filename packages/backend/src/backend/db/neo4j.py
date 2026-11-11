@@ -14,7 +14,8 @@ def get_neo4j_driver() -> AsyncDriver:
     global _driver
     if _driver is None:
         # TODO: Créer le driver avec AsyncGraphDatabase.driver(settings.neo4j_uri, auth=(user, password))
-        raise NotImplementedError
+        _driver = AsyncGraphDatabase.driver(get_settings().neo4j_uri, auth=(get_settings().neo4j_user, get_settings().neo4j_password))
+        #  raise NotImplementedError qui permet de dire que la fonctionnalité n'est pas encore implémentée. Il est utilisé ici pour indiquer que le code pour créer le driver Neo4j n'a pas encore été complété.
     return _driver
 
 
