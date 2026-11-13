@@ -83,8 +83,57 @@ async def seed_mongo():
 async def seed_neo4j():
     """Crée le graphe de villes, critères et relations dans Neo4j."""
     # TODO: Utiliser get_neo4j_driver(), créer nœuds Criterion/City, relations STRONG_IN et SIMILAR_TO
+    ## une ville est "forte" dans un critère si sa note >= 7
+    SEUIL_FORT = 7.0 
+    #Lire les fichiers csv (chaque ligne devient un dictionnaire)
+    with open(DATASETS_DIR/"cities.csv", encoding="utf-8") as f:
+        cities = list(csv.DictReader(f))
+    with open(DATASETS_DIR/"scores.csv", encoding="utf-8") as f:
+        scores = list(csv.DictReader(f))
     driver = get_neo4j_driver()
-    raise NotImplementedError
+    async with driver.session() as session:
+        #Vider le graphe pour repartie de zero (le but est d'empècher de créer des doublons)
+        await session.run("Match (n) DETACH DELETE n")
+         # ÉTAPE 3a : une punaise par critère
+        criteres = {s["category"]: s["label"] for s in scores}
+        for category, label in criteres.items():
+            await session.run(
+                "MERGE (c:Criterion {category: $category}) SET c.name = $label",
+                category=category,
+                label=label,
+            )
+
+        # ÉTAPE 3b : une punaise par ville
+        for c in cities:
+            await session.run(
+                "MERGE (v:City {city_id: $city_id}) SET v.name = $name, v.region = $region",
+                city_id=int(c["id"]),
+                name=c["name"],
+                region=c.get("region"),
+            )
+
+        # ÉTAPE 4 : fils "forte en" quand la note est bonne
+        for s in scores:
+            note = float(s["score"])
+            if note >= SEUIL_FORT:
+                await session.run(
+                    "MATCH (v:City {city_id: $city_id}), (c:Criterion {category: $category}) "
+                    "MERGE (v)-[r:STRONG_IN]->(c) SET r.score = $note",
+                    city_id=int(s["city_id"]),
+                    category=s["category"],
+                    note=note,
+                )
+
+        # ÉTAPE 5 : fils "ressemble à" entre villes ayant au moins 2 points forts communs
+        await session.run(
+            "MATCH (a:City)-[:STRONG_IN]->(c:Criterion)<-[:STRONG_IN]-(b:City) "
+            "WHERE a.city_id < b.city_id "
+            "WITH a, b, count(c) AS communs "
+            "WHERE communs >= 2 "
+            "MERGE (a)-[r:SIMILAR_TO]->(b) SET r.common_strengths = communs"
+        )
+
+
     print("[seed] Neo4j — OK")
 
 
