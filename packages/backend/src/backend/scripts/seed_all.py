@@ -76,6 +76,8 @@ async def seed_mongo():
             if ligne:
                 avis.append(json.loads(ligne))
     await db["reviews"].delete_many({})
+    for doc in avis:
+        doc["created_at"] = datetime.fromisoformat(doc["created_at"]).replace(tzinfo=timezone.utc)
     await db["reviews"].insert_many(avis)       
     print("[seed] MongoDB — OK")
 
