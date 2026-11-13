@@ -34,17 +34,51 @@ async def seed_postgres():
 
 async def seed_mongo_cities():
     """Charge cities.csv et scores.csv (imbriqués) dans la collection MongoDB 'cities' (Édition 100% NoSQL)."""
-    # TODO: Lire scores.csv (regrouper par city_id), lire cities.csv, imbriquer scores dans chaque ville et insérer dans db["cities"]
+    #Connexion a la base de données MongoDB
+    db = get_mongo_db()
     print(f"[seed] Chargement MongoDB cities depuis {DATASETS_DIR / 'cities.csv'}")
-    raise NotImplementedError
+    scores_par_ville = defaultdict(list)
+    with open(DATASETS_DIR / "scores.csv", newline="", encoding="utf-8") as f:
+            for ligne in csv.DictReader(f):
+                scores_par_ville[ligne["city_id"]].append({
+                    "category": ligne["category"],
+                    "label": ligne["label"],
+                    "score": float(ligne["score"]),
+                })
+    villes = []
+    with open(DATASETS_DIR / "cities.csv", newline="", encoding="utf-8") as f:
+            for ligne in csv.DictReader(f):
+                villes.append({
+                    "id": int(ligne["id"]),
+                    "name": ligne["name"],
+                    "department": ligne["department"],
+                    "region": ligne["region"],
+                    "population": int(ligne["population"]),
+                    "description": ligne["description"],
+                    "latitude": float(ligne["latitude"]),
+                    "longitude": float(ligne["longitude"]),
+                    "overall_score": float(ligne["overall_score"]),
+                    "scores": scores_par_ville[ligne["id"]],
+                })
+    await db["cities"].delete_many({})
+    await db["cities"].insert_many(villes)
     print("[seed] MongoDB Cities — OK")
 
 
 async def seed_mongo():
     """Charge reviews.jsonl dans MongoDB."""
-    # TODO: Utiliser get_mongo_db(), collection reviews : delete_many puis charger reviews.jsonl (insert_many)
+    db = get_mongo_db()
     print(f"[seed] Chargement depuis {DATASETS_DIR / 'reviews.jsonl'}")
-    raise NotImplementedError
+    avis = []
+    with open(DATASETS_DIR / "reviews.jsonl", encoding="utf-8") as f:
+        for ligne in f:
+            ligne = ligne.strip()
+            if ligne:
+                avis.append(json.loads(ligne))
+    await db["reviews"].delete_many({})
+    for doc in avis:
+        doc["created_at"] = datetime.fromisoformat(doc["created_at"]).replace(tzinfo=timezone.utc)
+    await db["reviews"].insert_many(avis)       
     print("[seed] MongoDB — OK")
 
 
