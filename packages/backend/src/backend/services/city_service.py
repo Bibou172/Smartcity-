@@ -27,8 +27,20 @@ class CityService:
         page: int = 1,
         page_size: int = 20,
     ) -> CityListResponse:
-        """Recherche de villes avec filtres.
+        """Recherche de villes avec filtres."""
+        rows, total = await self.repo.get_cities(
+        search = search,
+        region=region,
+        departement = departement,
+        min_population = min_population,
+        sort_by = sort_by,
+        sort_order = sort_order,
+        page = page,
+        page_size = page_size)
+        cities = [City(**row) for row in rows]
+        return CityListResponse(cities=cities,total=total,page=page,page_size=page_size)
 
+"""
         TODO:
         1. Appeler self.repo.get_cities(...) pour obtenir (rows, total)
         2. Convertir chaque dict de rows en instance de City
@@ -38,9 +50,14 @@ class CityService:
         raise NotImplementedError
 
     async def get_city_detail(self, city_id: int) -> Optional[CityDetail]:
-        """Détails complets d'une ville (infos + scores).
+        """Détails complets d'une ville (infos + scores)."""
+        row = await self.repo.get_city_by_id(city_id)
+        if not row:
+            return None
+        scores = await self.repo.get_city_scores(city_id)
+        return CityDetail(**row,scores=scores)
 
-        TODO:
+"""        TODO:
         1. Récupérer la ville via self.repo.get_city_by_id(city_id) ; retourner None si absente
         2. Récupérer les scores via self.repo.get_city_scores(city_id) et les convertir en ScoreCategory
         3. Retourner un CityDetail(**row, scores=scores)
@@ -49,8 +66,13 @@ class CityService:
         raise NotImplementedError
 
     async def get_city_scores(self, city_id: int) -> Optional[CityScores]:
-        """Scores d'une ville.
-
+        """Scores d'une ville."""
+        row = await self.repo.get_city_by_id(city_id)
+        if not row:
+            return None
+        scores = await self.repo.get_city_scores(city_id)
+        return CityScores(city_id=city_id,scores=scores,overall_score=row.get("overall_score",0.0))
+"""
         TODO:
         1. Vérifier que la ville existe via self.repo.get_city_by_id(city_id) ; retourner None si absente
         2. Récupérer les scores via self.repo.get_city_scores(city_id) et les convertir en ScoreCategory
