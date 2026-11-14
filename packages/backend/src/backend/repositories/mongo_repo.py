@@ -84,5 +84,21 @@ class MongoRepository:
         - $match par city_id
         - $group avec $avg sur rating
         """
-        # TODO: Implémenter pipeline d'agrégation $match + $group $avg
-        raise NotImplementedError
+        """
+        on met tous les avis ensuite dans un seul paquet, et on calcul la moyenne du champ
+        rating dans ce paquet
+        """
+        pipeline = [
+            {"$match": {"city_id": city_id}},
+            {"$group": {"_id": None, "avg_rating": {"$avg": "$rating"}}},
+        ]
+
+        resultats = await self.collection.aggregate(pipeline).to_list(length=1)
+
+        if not resultats:
+            return None
+
+        moyenne = resultats[0].get("avg_rating")
+        if moyenne is None:
+            return None
+        return round(moyenne, 1)
