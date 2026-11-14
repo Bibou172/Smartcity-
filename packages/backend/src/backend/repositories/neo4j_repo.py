@@ -20,24 +20,31 @@ class Neo4jRepository:
     ) -> list[dict]:
         """Trouve les K villes les plus similaires via le graphe.
 
-        TODO: Implémenter la requête Cypher :
-        - MATCH sur le nœud City avec city_id
-        - Traverser les relations SIMILAR_TO (pondérées)
-          OU exploiter les relations STRONG_IN vers des critères communs
-        - Retourner les K villes les plus proches avec :
-          * city (dict des propriétés)
-          * similarity_score
-          * common_strengths (liste de critères communs via STRONG_IN)
         """
-        # TODO: Implémenter requête Cypher MATCH SIMILAR_TO, retourner city + similarity_score + common_strengths
-        raise NotImplementedError
+        query = (
+            "MATCH (a:City {city_id: $city_id})-[r:SIMILAR_TO]-(b:City) "
+            "OPTIONAL MATCH (a)-[:STRONG_IN]->(cr:Criterion)<-[:STRONG_IN]-(b) "
+            "RETURN properties(b) AS city, "
+            "r.common_strengths AS similarity_score, "
+            "collect(cr.name) AS common_strengths "
+            "ORDER BY similarity_score DESC "
+            "LIMIT $k"
+        )
+        async with self.driver.session() as session:
+            result = await session.run(query, city_id=city_id, k=k)
+            records = await result.data()
+        return records
+       
 
     async def get_city_strengths(self, city_id: int) -> list[str]:
         """Récupère les points forts d'une ville (relations STRONG_IN).
 
-        TODO: Implémenter :
-        - MATCH (c:City {city_id: $city_id})-[:STRONG_IN]->(cr:Criterion)
-        - RETURN cr.name
         """
-        # TODO: Implémenter requête Cypher MATCH STRONG_IN -> Criterion, RETURN name
-        raise NotImplementedError
+        query = (
+            "MATCH (c:City {city_id: $city_id})-[:STRONG_IN]->(cr:Criterion) "
+            "RETURN cr.name AS name"
+        )
+        async with self.driver.session() as session:
+            result = await session.run(query, city_id=city_id)
+            records = await result.data()
+        return [record["name"] for record in records]
