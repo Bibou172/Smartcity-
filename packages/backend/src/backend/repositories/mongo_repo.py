@@ -33,8 +33,29 @@ class MongoRepository:
         - Retourner (liste_de_docs, total_count)
         - Convertir ObjectId en str pour le champ "id"
         """
-        # TODO: Implémenter find + pagination + conversion _id -> id
-        raise NotImplementedError
+        filtre = {"city_id" : city_id}
+        #Combien d'avis au total pour cette ville ?
+        total_avis = await self.collection.count_documents(filtre)
+        """
+        Les avis sont rangés du plus récent au plus ancien, on a donc besoin de savoir combien d'avis
+        sauter pour arriver à la bonne page 
+        """ 
+        skip = (page-1)*page_size
+        #Cherher, trier du plus récent au plus ancien, découper la page
+        cursor=(
+            self.collection.find(filtre)
+            .sort("created_at", -1)
+            .skip(skip)
+            .limit(page_size)
+        )
+        #Convertir ObjectId en str pour le champ "id"
+        docs = []
+        async for doc in cursor:
+            doc["id"] = str(doc.pop("_id"))
+            docs.append(doc)
+        return docs, total_avis
+        
+        
 
     async def create_review(self, city_id: int, review_data: dict) -> dict:
         """Crée un nouvel avis pour une ville.
