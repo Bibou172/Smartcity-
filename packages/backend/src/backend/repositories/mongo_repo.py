@@ -65,8 +65,17 @@ class MongoRepository:
         - Insérer dans la collection reviews
         - Retourner le document créé (avec id converti en str)
         """
-        # TODO: Implémenter insert_one + city_id/created_at, retourner doc avec id (str)
-        raise NotImplementedError
+        #Ajouter city_id et created_at au document
+        doc = {
+            **review_data, #Copie tous ce qu'il y a dans review data
+            "city_id": city_id,
+            "created_at": datetime.now(timezone.utc),
+        }
+        result = await self.collection.insert_one(doc) #Insertion de la collection
+
+        doc.pop("_id", None)
+        doc["id"] = str(result.inserted_id)
+        return doc #retour du document créer
 
     async def get_average_rating(self, city_id: int) -> Optional[float]:
         """Calcule la note moyenne pour une ville.
