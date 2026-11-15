@@ -31,7 +31,7 @@ class CityService:
         rows, total = await self.repo.get_cities(
         search = search,
         region=region,
-        departement = department,
+        department = department,
         min_population = min_population,
         sort_by = sort_by,
         sort_order = sort_order,
