@@ -34,150 +34,107 @@ async def seed_postgres():
 
 async def seed_mongo_cities():
     """Charge cities.csv et scores.csv (imbriqués) dans la collection MongoDB 'cities' (Édition 100% NoSQL)."""
-    # TODO: Lire scores.csv (regrouper par city_id), lire cities.csv, imbriquer scores dans chaque ville et insérer dans db["cities"]
-    print(f"[seed] Chargement MongoDB cities depuis {DATASETS_DIR / 'cities.csv'}")
-
-    # 1. Lire scores.csv et regrouper les scores par city_id
-    scores_by_city: dict[int, list[dict]] = defaultdict(list)
-    with open(DATASETS_DIR / "scores.csv", newline="", encoding="utf-8") as f:
-        for row in csv.DictReader(f):
-            scores_by_city[int(row["city_id"])].append({
-                "category": row["category"],
-                "label": row["label"],
-                "score": float(row["score"]),
-            })
-
-    # 2. Lire cities.csv et construire les documents en imbriquant les scores
-    cities_docs: list[dict] = []
-    with open(DATASETS_DIR / "cities.csv", newline="", encoding="utf-8") as f:
-        for row in csv.DictReader(f):
-            city_id = int(row["id"])
-            cities_docs.append({
-                "city_id": city_id,
-                "name": row["name"],
-                "department": row["department"],
-                "region": row["region"],
-                "population": int(row["population"]),
-                "description": row["description"],
-                "latitude": float(row["latitude"]),
-                "longitude": float(row["longitude"]),
-                "overall_score": float(row["overall_score"]),
-                "scores": scores_by_city.get(city_id, []),
-            })
-
-    # 3. Insérer dans MongoDB (vider d'abord la collection)
+    #Connexion a la base de données MongoDB
     db = get_mongo_db()
+    print(f"[seed] Chargement MongoDB cities depuis {DATASETS_DIR / 'cities.csv'}")
+    scores_par_ville = defaultdict(list)
+    with open(DATASETS_DIR / "scores.csv", newline="", encoding="utf-8") as f:
+            for ligne in csv.DictReader(f):
+                scores_par_ville[ligne["city_id"]].append({
+                    "category": ligne["category"],
+                    "label": ligne["label"],
+                    "score": float(ligne["score"]),
+                })
+    villes = []
+    with open(DATASETS_DIR / "cities.csv", newline="", encoding="utf-8") as f:
+            for ligne in csv.DictReader(f):
+                villes.append({
+                    "id": int(ligne["id"]),
+                    "name": ligne["name"],
+                    "department": ligne["department"],
+                    "region": ligne["region"],
+                    "population": int(ligne["population"]),
+                    "description": ligne["description"],
+                    "latitude": float(ligne["latitude"]),
+                    "longitude": float(ligne["longitude"]),
+                    "overall_score": float(ligne["overall_score"]),
+                    "scores": scores_par_ville[ligne["id"]],
+                })
     await db["cities"].delete_many({})
-    if cities_docs:
-        await db["cities"].insert_many(cities_docs)
-
+    await db["cities"].insert_many(villes)
     print("[seed] MongoDB Cities — OK")
 
 
 async def seed_mongo():
     """Charge reviews.jsonl dans MongoDB."""
-    # TODO: Utiliser get_mongo_db(), collection reviews : delete_many puis charger reviews.jsonl (insert_many)
-    print(f"[seed] Chargement depuis {DATASETS_DIR / 'reviews.jsonl'}")
-
-    # 1. Lire toutes les lignes du fichier JSONL (une review JSON par ligne)
-    reviews: list[dict] = []
-    with open(DATASETS_DIR / "reviews.jsonl", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if line:
-                doc = json.loads(line)
-                # Convertir la date string en objet datetime Python
-                doc["created_at"] = datetime.fromisoformat(doc["created_at"]).replace(tzinfo=timezone.utc)
-                reviews.append(doc)
-
-    # 2. Vider la collection puis insérer en masse
     db = get_mongo_db()
+    print(f"[seed] Chargement depuis {DATASETS_DIR / 'reviews.jsonl'}")
+    avis = []
+    with open(DATASETS_DIR / "reviews.jsonl", encoding="utf-8") as f:
+        for ligne in f:
+            ligne = ligne.strip()
+            if ligne:
+                avis.append(json.loads(ligne))
     await db["reviews"].delete_many({})
-    if reviews:
-        await db["reviews"].insert_many(reviews)
-
+    for doc in avis:
+        doc["created_at"] = datetime.fromisoformat(doc["created_at"]).replace(tzinfo=timezone.utc)
+    await db["reviews"].insert_many(avis)       
     print("[seed] MongoDB — OK")
 
 
 async def seed_neo4j():
     """Crée le graphe de villes, critères et relations dans Neo4j."""
     # TODO: Utiliser get_neo4j_driver(), créer nœuds Criterion/City, relations STRONG_IN et SIMILAR_TO
+    ## une ville est "forte" dans un critère si sa note >= 7
+    SEUIL_FORT = 7.0 
+    #Lire les fichiers csv (chaque ligne devient un dictionnaire)
+    with open(DATASETS_DIR/"cities.csv", encoding="utf-8") as f:
+        cities = list(csv.DictReader(f))
+    with open(DATASETS_DIR/"scores.csv", encoding="utf-8") as f:
+        scores = list(csv.DictReader(f))
     driver = get_neo4j_driver()
-
-    # 1. Lire cities.csv
-    cities: list[dict] = []
-    with open(DATASETS_DIR / "cities.csv", newline="", encoding="utf-8") as f:
-        for row in csv.DictReader(f):
-            cities.append({
-                "city_id": int(row["id"]),
-                "name": row["name"],
-                "overall_score": float(row["overall_score"]),
-            })
-
-    # 2. Lire scores.csv
-    scores: list[dict] = []
-    with open(DATASETS_DIR / "scores.csv", newline="", encoding="utf-8") as f:
-        for row in csv.DictReader(f):
-            scores.append({
-                "city_id": int(row["city_id"]),
-                "category": row["category"],
-                "label": row["label"],
-                "score": float(row["score"]),
-            })
-
     async with driver.session() as session:
-        # 3. Nettoyer le graphe existant
-        await session.run("MATCH (n) DETACH DELETE n")
-
-        # 4. Créer les nœuds Criterion (un par catégorie unique)
-        categories = {s["category"]: s["label"] for s in scores}
-        for category, label in categories.items():
+        #Vider le graphe pour repartie de zero (le but est d'empècher de créer des doublons)
+        await session.run("Match (n) DETACH DELETE n")
+         # ÉTAPE 3a : une punaise par critère
+        criteres = {s["category"]: s["label"] for s in scores}
+        for category, label in criteres.items():
             await session.run(
-                "MERGE (c:Criterion {category: $category}) SET c.label = $label",
-                category=category, label=label,
+                "MERGE (c:Criterion {category: $category}) SET c.name = $label",
+                category=category,
+                label=label,
             )
 
-        # 5. Créer les nœuds City
-        for city in cities:
+        # ÉTAPE 3b : une punaise par ville
+        for c in cities:
             await session.run(
-                "MERGE (c:City {city_id: $city_id}) SET c.name = $name, c.overall_score = $overall_score",
-                city_id=city["city_id"], name=city["name"], overall_score=city["overall_score"],
+                "MERGE (v:City {city_id: $city_id}) SET v.name = $name, v.region = $region",
+                city_id=int(c["id"]),
+                name=c["name"],
+                region=c.get("region"),
             )
 
-        # 6. Créer les relations STRONG_IN (ville -> critère) quand le score >= 7.0
+        # ÉTAPE 4 : fils "forte en" quand la note est bonne
         for s in scores:
-            if s["score"] >= 7.0:
+            note = float(s["score"])
+            if note >= SEUIL_FORT:
                 await session.run(
-                    """
-                    MATCH (city:City {city_id: $city_id})
-                    MATCH (crit:Criterion {category: $category})
-                    MERGE (city)-[r:STRONG_IN]->(crit)
-                    SET r.score = $score
-                    """,
-                    city_id=s["city_id"], category=s["category"], score=s["score"],
+                    "MATCH (v:City {city_id: $city_id}), (c:Criterion {category: $category}) "
+                    "MERGE (v)-[r:STRONG_IN]->(c) SET r.score = $note",
+                    city_id=int(s["city_id"]),
+                    category=s["category"],
+                    note=note,
                 )
 
-        # 7. Créer les relations SIMILAR_TO entre villes partageant >= 2 critères forts
-        strong: dict[int, set[str]] = defaultdict(set)
-        for s in scores:
-            if s["score"] >= 7.0:
-                strong[s["city_id"]].add(s["category"])
+        # ÉTAPE 5 : fils "ressemble à" entre villes ayant au moins 2 points forts communs
+        await session.run(
+            "MATCH (a:City)-[:STRONG_IN]->(c:Criterion)<-[:STRONG_IN]-(b:City) "
+            "WHERE a.city_id < b.city_id "
+            "WITH a, b, count(c) AS communs "
+            "WHERE communs >= 2 "
+            "MERGE (a)-[r:SIMILAR_TO]->(b) SET r.common_strengths = communs"
+        )
 
-        city_ids = [c["city_id"] for c in cities]
-        for i in range(len(city_ids)):
-            for j in range(i + 1, len(city_ids)):
-                a, b = city_ids[i], city_ids[j]
-                shared = strong[a] & strong[b]
-                if len(shared) >= 2:
-                    await session.run(
-                        """
-                        MATCH (ca:City {city_id: $id_a})
-                        MATCH (cb:City {city_id: $id_b})
-                        MERGE (ca)-[r:SIMILAR_TO]->(cb)
-                        SET r.shared_criteria = $shared_count
-                        """,
-                        id_a=a, id_b=b, shared_count=len(shared),
-                    )
 
     print("[seed] Neo4j — OK")
 

@@ -21,9 +21,21 @@ class RecommendationService:
         city_id: int,
         k: int = 5,
     ) -> Optional[RecommendationsResponse]:
-        """Recommandations de villes similaires.
-
-        TODO:
+        """Recommandations de villes similaires."""
+        city = await self.postgres_repo.get_city_by_id(city_id)
+        if not city:
+            return None
+        similar_rows = await self.neo4j_repo.get_similar_cities(city_id, k=k)
+        if not similar_rows:
+            return RecommendationsResponse(city_id=city_id, recommendations=[])
+        recommendations = []
+        for row in similar_rows:
+            sim_city_id = row.get("city_id")
+            sim_city_data = await self.postgres_repo.get_city_by_id(sim_city_id)
+            if sim_city_data:
+                recommendations.append(RecommendationItem(city=City(**sim_city_data),score = row.get("score",0.0),common_criteria=row.get("common_criteria",[])))
+            return RecommendationsResponse(city_id=city_id, recommendations=recommendations)
+        """TODO:
         1. Vérifier que la ville source existe via self.postgres_repo.get_city_by_id(city_id) (retourner None sinon)
         2. Appeler self.neo4j_repo.get_similar_cities(city_id, k=k)
         3. Pour chaque résultat Neo4j, enrichir avec les infos complètes de la ville via self.postgres_repo.get_city_by_id(target_id)
