@@ -20,9 +20,12 @@ class ReviewService:
         page: int = 1,
         page_size: int = 10,
     ) -> ReviewsResponse:
-        """Récupère les avis d'une ville.
+        """Récupère les avis d'une ville."""
+        rows, total = await self.repo.get_reviews(city_id,page=page,page_size=page_size)
+        reviews = [Review(**row) for row in rows]
+        return ReviewsResponse(reviews=reviews,total=total, page=page, page_size=page_size)
 
-        TODO:
+        """TODO:
         1. Appeler self.repo.get_reviews(city_id, page=page, page_size=page_size)
         2. Convertir chaque document en modèle Review
         3. Retourner ReviewsResponse(reviews=reviews, total=total)
