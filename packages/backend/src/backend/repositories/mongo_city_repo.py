@@ -46,16 +46,45 @@ class MongoCityRepository:
         - Paginer avec .skip(offset).limit(page_size)
         - Retourner (liste_de_dicts_sans_id_mongo, total_count)
         """
-        # TODO: Implémenter filtre MongoDB + count_documents + find/sort/skip/limit
-        raise NotImplementedError
+        query: dict = {}
+        if search:
+            query["name"] = {"$regex": search, "$options": "i"}
+        if region:
+            query["region"] = region
+        if department:
+            query["department"] = department
+        if min_population is not None:
+            query["population"] = {"$gte": min_population}
+
+        total = await self.collection.count_documents(query)
+
+        sort_col = sort_by if sort_by in _ALLOWED_SORT else "overall_score"
+        direction = -1 if sort_order == "desc" else 1
+        offset = (max(page, 1) - 1) * page_size
+
+        cursor = (
+            self.collection.find(query)
+            .sort(sort_col, direction)
+            .skip(offset)
+            .limit(page_size)
+        )
+        rows = []
+        async for doc in cursor:
+            doc.pop("_id", None)
+            rows.append(doc)
+        return rows, total
 
     async def get_city_by_id(self, city_id: int) -> Optional[dict]:
         """Récupère les détails d'une ville par son ID dans la collection cities.
 
         TODO: Implémenter avec find_one({"id": city_id}) et retirer "_id" et "scores".
         """
-        # TODO: Implémenter find_one({"id": city_id})
-        raise NotImplementedError
+        doc = await self.collection.find_one({"id": city_id})
+        if doc is None:
+            return None
+        doc.pop("_id", None)
+        doc.pop("scores", None)
+        return doc
 
     async def get_city_scores(self, city_id: int) -> list[dict]:
         """Récupère les scores imbriqués (embedded array) d'une ville.
@@ -63,5 +92,7 @@ class MongoCityRepository:
         TODO: Récupérer le document ville via find_one({"id": city_id})
         et retourner sa liste "scores" (ou [] si absente).
         """
-        # TODO: Extraire le tableau imbriqué scores du document ville
-        raise NotImplementedError
+        doc = await self.collection.find_one({"id": city_id})
+        if doc is None:
+            return []
+        return doc.get("scores", [])
